@@ -1,0 +1,10 @@
+.DS_Store
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+build/
+dist/
+extension/CoatPad/bin/*.dylib
+*.o
+*.out

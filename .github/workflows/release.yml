@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 1.0.0)"
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ github.event.inputs.version }}"
+            TAG="v${VERSION}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build, test and package CoatPad
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: ./scripts/build.sh --test --release
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: CoatPad ${{ steps.ver.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            ## Install on macOS (Apple Silicon & Intel, macOS 13+)
+
+            1. Download and unzip `CoatPad-${{ steps.ver.outputs.version }}-macos-universal.zip`.
+            2. Because the native macOS bridge library is ad-hoc signed without a paid Apple Developer ID, clear the quarantine attribute and run the installer in Terminal:
+               ```bash
+               xattr -cr CoatPad-${{ steps.ver.outputs.version }}
+               cd CoatPad-${{ steps.ver.outputs.version }}
+               ./install.sh
+               ```
+            3. Restart 3DCoat (or 3DCoatTextura). CoatPad starts automatically and adds a **CoatPad** menu to the macOS menu bar and inside 3DCoat.
+          files: |
+            dist/CoatPad-${{ steps.ver.outputs.version }}-macos-universal.zip
+            dist/checksums-sha256.txt
