@@ -1,0 +1,302 @@
+"""CoatPad 3DCoat cExtension entry point.
+
+Install folder:
+    ~/Documents/3DCoat*/UserPrefs/Scripts/cExtensions/CoatPad/CoatPad.py
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+# Support both package import (cExtensions.CoatPad.CoatPad) and direct script execution
+_THIS_DIR = Path(__file__).resolve().parent
+if str(_THIS_DIR.parent) not in sys.path:
+    sys.path.insert(0, str(_THIS_DIR.parent))
+
+import coat
+import cPy.cCore
+import cPy.cRender
+import cPy.Legacy
+
+from CoatPad.bridge import NativeBridge
+from CoatPad.camera import (
+    apply_camera_deltas,
+    build_camera_state,
+    estimate_fov_y_deg,
+    v_add,
+    v_len,
+    v_norm,
+    v_scale,
+    v_sub,
+)
+from CoatPad.config import CoatPadConfig
+from CoatPad.i18n import Translator
+
+
+def _to_tuple(v) -> tuple[float, float, float]:
+    return (float(v.x), float(v.y), float(v.z))
+
+
+def _to_vec3(t: tuple[float, float, float]):
+    return coat.vec3(float(t[0]), float(t[1]), float(t[2]))
+
+
+class CoatPadExtension(cPy.cCore.cExtension):
+    """3DCoat extension driving viewport camera and tap shortcuts from macOS trackpad."""
+
+    def __init__(self) -> None:
+        cPy.cCore.cExtension.__init__(self)
+        self._started = False
+        self._last_fov_deg = 50.0
+        self._translator = Translator(locales_dir=_THIS_DIR / "locales")
+        self._config_path = self._resolve_config_path()
+        self._config = CoatPadConfig.load(self._config_path, default_language=self._detect_initial_language())
+        self._translator.set_language(self._config.language)
+        self._bridge = NativeBridge(_THIS_DIR / "bin" / "libCoatPadBridge.dylib")
+
+    def _detect_initial_language(self) -> str:
+        try:
+            coat_lang = str(coat.ui.getCurrentLanguage() or "").lower()
+            if coat_lang.startswith("fr"):
+                return "fr"
+        except Exception:
+            pass
+        return Translator.detect_system_language()
+
+    def _resolve_config_path(self) -> Path:
+        try:
+            doc_path = coat.io.documents("UserPrefs/Preferences/CoatPad.json")
+            if doc_path:
+                return Path(doc_path)
+        except Exception:
+            pass
+        return _THIS_DIR / "CoatPad.json"
+
+    def _start_bridge(self) -> None:
+        if self._started:
+            return
+        if sys.platform != "darwin":
+            print(self._translator.t("log.unsupported_os"))
+            return
+        ok = self._bridge.start(self._config, self._translator.catalog_json())
+        if not ok:
+            print(self._translator.t("log.bridge_missing", path=str(self._bridge.dylib_path)))
+            return
+        self._started = True
+        mt = "on" if self._bridge.is_multitouch_available() else "fallback"
+        print(self._translator.t("log.started", mt=mt))
+
+    def _stop_bridge(self) -> None:
+        if not self._started:
+            return
+        self._bridge.stop()
+        self._started = False
+        print(self._translator.t("log.stopped"))
+
+    # ------------------------------------------------------------------
+    # cExtension Lifecycle Hooks
+    # ------------------------------------------------------------------
+
+    def onStartup(self) -> None:
+        self._start_bridge()
+
+    def onStart(self) -> None:
+        self._start_bridge()
+
+    def onStop(self) -> None:
+        self._stop_bridge()
+
+    def onExit(self) -> None:
+        self._stop_bridge()
+
+    def onExtendMenu(self) -> None:
+        try:
+            self.menu_item(self._translator.t("menu.settings"), self.open_settings)
+        except Exception:
+            pass
+
+    def onMessage(self, message: str) -> None:
+        if message == "open_settings":
+            self.open_settings()
+
+    def open_settings(self) -> None:
+        if not self._started:
+            self._start_bridge()
+        self._bridge.show_settings()
+
+    # ------------------------------------------------------------------
+    # Per-Frame Event Pump
+    # ------------------------------------------------------------------
+
+    def _pointer_in_viewport(self) -> tuple[bool, float]:
+        viewport_h = 800.0
+        try:
+            wa = cPy.cRender.RenderUtils.work_area()
+            if wa is not None:
+                h = float(getattr(wa, "h", 0.0) or 0.0)
+                if h > 10.0:
+                    viewport_h = h
+                mx = float(cPy.Legacy.GetMouseX())
+                my = float(cPy.Legacy.GetMouseY())
+                if hasattr(wa, "PtIn"):
+                    return (bool(wa.PtIn(mx, my)), viewport_h)
+                x = float(getattr(wa, "x", 0.0))
+                y = float(getattr(wa, "y", 0.0))
+                w = float(getattr(wa, "w", 0.0))
+                if w > 10.0 and h > 10.0:
+                    return ((x <= mx <= x + w) and (y <= my <= y + h), viewport_h)
+        except Exception:
+            pass
+
+        try:
+            vp = cPy.cRender.RenderUtils.GetViewPort()
+            if vp is not None:
+                h = float(getattr(vp, "h", 0.0) or 0.0)
+                if h > 10.0:
+                    viewport_h = h
+        except Exception:
+            pass
+
+        return (True, viewport_h)
+
+    def _estimate_current_fov(self, pos, target, up, viewport_height: float) -> float:
+        try:
+            dist = max(v_len(v_sub(target, pos)), 1e-3)
+            ratio = 0.05
+            p_up = v_add(target, v_scale(v_norm(up), ratio * dist))
+            s0 = coat.Camera.getWorldToScreenSpace(_to_vec3(target))
+            s1 = coat.Camera.getWorldToScreenSpace(_to_vec3(p_up))
+            fov = estimate_fov_y_deg(
+                float(s0.y),
+                float(s1.y),
+                viewport_height,
+                world_offset_ratio=ratio,
+                fallback_deg=self._last_fov_deg,
+            )
+            self._last_fov_deg = fov
+            return fov
+        except Exception:
+            return self._last_fov_deg
+
+    def _apply_camera(self, ev, viewport_height: float) -> None:
+        has_motion = (
+            abs(ev.orbit_dx) > 1e-5
+            or abs(ev.orbit_dy) > 1e-5
+            or abs(ev.pan_dx) > 1e-5
+            or abs(ev.pan_dy) > 1e-5
+            or abs(ev.zoom_delta) > 1e-5
+            or abs(ev.roll_delta) > 1e-5
+        )
+        if not has_motion:
+            return
+
+        pos = _to_tuple(coat.Camera.getPosition())
+        pivot = _to_tuple(coat.Camera.getPivot())
+        fwd = _to_tuple(coat.Camera.getForward())
+        up = _to_tuple(coat.Camera.getUp())
+        is_ortho = bool(coat.Camera.isOrtho())
+
+        state = build_camera_state(pos, pivot, fwd, up, fov_y_deg=self._last_fov_deg, is_ortho=is_ortho)
+        state.fov_y_deg = self._estimate_current_fov(state.position, state.target, state.up, viewport_height)
+
+        updated = apply_camera_deltas(
+            state,
+            viewport_height=viewport_height,
+            orbit_dx=float(ev.orbit_dx),
+            orbit_dy=float(ev.orbit_dy),
+            pan_dx=float(ev.pan_dx),
+            pan_dy=float(ev.pan_dy),
+            zoom_delta=float(ev.zoom_delta),
+            roll_deg=float(ev.roll_delta),
+            orbit_sensitivity=self._config.orbit_sensitivity,
+            pan_sensitivity=self._config.pan_sensitivity,
+            zoom_sensitivity=self._config.zoom_sensitivity,
+            turntable=self._config.turntable,
+            invert_orbit_x=self._config.invert_orbit_x,
+            invert_orbit_y=self._config.invert_orbit_y,
+            invert_pan=self._config.invert_pan,
+            invert_pinch=self._config.invert_pinch,
+        )
+
+        coat.Camera.setCamera(
+            _to_vec3(updated.position),
+            _to_vec3(updated.target),
+            float(updated.fov_y_deg),
+            _to_vec3(updated.up),
+        )
+        coat.Camera.setPivot(_to_vec3(updated.pivot))
+        if is_ortho and not coat.Camera.isOrtho():
+            coat.Camera.setOrtho(True)
+
+    def _trigger_undo(self, count: int) -> None:
+        for _ in range(min(count, 4)):
+            if not coat.ui.cmd("UNDO"):
+                coat.ui.cmd("$UNDO")
+        if self._config.tap_hud:
+            try:
+                coat.ui.showInfoMessage(self._translator.t("hud.undo"), 650)
+            except Exception:
+                pass
+
+    def _trigger_redo(self, count: int) -> None:
+        for _ in range(min(count, 4)):
+            if not coat.ui.cmd("REDO"):
+                coat.ui.cmd("$REDO")
+        if self._config.tap_hud:
+            try:
+                coat.ui.showInfoMessage(self._translator.t("hud.redo"), 650)
+            except Exception:
+                pass
+
+    def _sync_config_from_ui(self, reset_requested: bool) -> None:
+        if reset_requested:
+            lang = self._config.language
+            self._config = CoatPadConfig(language=lang)
+            self._config.clamp()
+            self._config.save(self._config_path)
+            self._bridge.set_config(self._config)
+            return
+
+        new_cfg = self._bridge.get_config()
+        if new_cfg is None:
+            return
+        lang_changed = (new_cfg.language != self._config.language)
+        self._config = new_cfg
+        self._config.save(self._config_path)
+        if lang_changed:
+            self._translator.set_language(self._config.language)
+            self._bridge.set_strings_json(self._translator.catalog_json())
+
+    def preprocess(self) -> None:
+        if not self._started:
+            return
+
+        inside, viewport_h = self._pointer_in_viewport()
+        self._bridge.set_pointer_in_viewport(inside)
+
+        ev = self._bridge.drain_events()
+
+        if ev.config_dirty:
+            self._sync_config_from_ui(bool(ev.reset_requested))
+
+        if ev.enabled_toggled != 0 and self._config.tap_hud:
+            key = "hud.enabled" if ev.enabled_toggled > 0 else "hud.disabled"
+            try:
+                coat.ui.showInfoMessage(self._translator.t(key), 900)
+            except Exception:
+                pass
+
+        if not self._config.enabled:
+            return
+
+        self._apply_camera(ev, viewport_h)
+
+        if ev.undo_count > 0:
+            self._trigger_undo(int(ev.undo_count))
+        if ev.redo_count > 0:
+            self._trigger_redo(int(ev.redo_count))
+
+
+coatPadExtension = CoatPadExtension()
