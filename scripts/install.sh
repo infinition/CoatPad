@@ -33,6 +33,11 @@ if [ "${#TARGET_DIRS[@]}" -eq 0 ]; then
     exit 1
 fi
 
+if pgrep -x "3DCoat" >/dev/null 2>&1; then
+    echo "Warning: 3DCoat is currently running." >&2
+    echo "3DCoat overwrites startup.txt when it exits. Quit 3DCoat first, then re-run this script so CoatPad stays registered in startup.txt." >&2
+fi
+
 for doc_dir in "${TARGET_DIRS[@]}"; do
     ext_root="$doc_dir/UserPrefs/Scripts/cExtensions"
     dest="$ext_root/CoatPad"
