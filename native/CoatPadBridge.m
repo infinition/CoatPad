@@ -363,14 +363,42 @@ static NSString *cp_gesture_name(int32_t kind) {
 - (void)syncFromConfig;
 @end
 
-static NSBox *cp_make_card(NSString *title) {
+@interface CoatPadFlippedView : NSView
+@end
+@implementation CoatPadFlippedView
+- (BOOL)isFlipped { return YES; }
+@end
+
+static NSBox *cp_make_card(NSString *title, NSArray<NSView *> *rows) {
     NSBox *box = [[NSBox alloc] initWithFrame:NSZeroRect];
     box.translatesAutoresizingMaskIntoConstraints = NO;
     box.boxType = NSBoxPrimary;
     box.titlePosition = NSAtTop;
     box.title = title;
     box.titleFont = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
-    box.contentViewMargins = NSMakeSize(12, 10);
+    box.contentViewMargins = NSMakeSize(0, 0);
+
+    NSStackView *inner = [NSStackView stackViewWithViews:rows];
+    inner.orientation = NSUserInterfaceLayoutOrientationVertical;
+    inner.alignment = NSLayoutAttributeLeading;
+    inner.spacing = 8;
+    inner.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSView *cv = box.contentView;
+    [cv addSubview:inner];
+    [NSLayoutConstraint activateConstraints:@[
+        [inner.topAnchor constraintEqualToAnchor:cv.topAnchor constant:10],
+        [inner.bottomAnchor constraintEqualToAnchor:cv.bottomAnchor constant:-10],
+        [inner.leadingAnchor constraintEqualToAnchor:cv.leadingAnchor constant:12],
+        [inner.trailingAnchor constraintEqualToAnchor:cv.trailingAnchor constant:-12],
+    ]];
+
+    for (NSView *row in rows) {
+        if ([row isKindOfClass:[NSStackView class]]) {
+            [row.leadingAnchor constraintEqualToAnchor:inner.leadingAnchor].active = YES;
+            [row.trailingAnchor constraintEqualToAnchor:inner.trailingAnchor].active = YES;
+        }
+    }
     return box;
 }
 
@@ -387,20 +415,23 @@ static NSStackView *cp_make_row(NSView *left, NSView *right) {
     NSStackView *row = [NSStackView stackViewWithViews:@[left, right]];
     row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     row.alignment = NSLayoutAttributeCenterY;
-    row.spacing = 10;
+    row.spacing = 12;
     row.translatesAutoresizingMaskIntoConstraints = NO;
-    [left setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [left setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
     [right setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [right setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
     return row;
 }
 
 static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NSTextField *valLabel) {
+    slider.translatesAutoresizingMaskIntoConstraints = NO;
+    [slider setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
     NSStackView *row = [NSStackView stackViewWithViews:@[label, slider, valLabel]];
     row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     row.alignment = NSLayoutAttributeCenterY;
     row.spacing = 10;
     row.translatesAutoresizingMaskIntoConstraints = NO;
-    [label.widthAnchor constraintEqualToConstant:155].active = YES;
+    [label.widthAnchor constraintEqualToConstant:170].active = YES;
     [valLabel.widthAnchor constraintEqualToConstant:58].active = YES;
     valLabel.alignment = NSTextAlignmentRight;
     return row;
@@ -455,7 +486,6 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
     mainStack.edgeInsets = NSEdgeInsetsMake(4, 16, 12, 16);
 
     /* Card 1: General */
-    self.generalBox = cp_make_card(cp_str(@"section.general"));
     self.enabledCheck = [NSButton checkboxWithTitle:cp_str(@"label.enabled") target:self action:@selector(onControlChanged:)];
     self.languageLabel = cp_make_label(cp_str(@"label.language"), 13, NSFontWeightRegular, nil);
     self.languagePopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
@@ -467,22 +497,16 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
     self.presetPopup.target = self;
     self.presetPopup.action = @selector(onPresetChanged:);
 
-    [self.languageLabel.widthAnchor constraintEqualToConstant:165].active = YES;
-    [self.presetLabel.widthAnchor constraintEqualToConstant:165].active = YES;
+    [self.languageLabel.widthAnchor constraintEqualToConstant:170].active = YES;
+    [self.presetLabel.widthAnchor constraintEqualToConstant:170].active = YES;
 
-    NSStackView *genStack = [NSStackView stackViewWithViews:@[
+    self.generalBox = cp_make_card(cp_str(@"section.general"), @[
         self.enabledCheck,
         cp_make_row(self.languageLabel, self.languagePopup),
         cp_make_row(self.presetLabel, self.presetPopup)
-    ]];
-    genStack.orientation = NSUserInterfaceLayoutOrientationVertical;
-    genStack.alignment = NSLayoutAttributeLeading;
-    genStack.spacing = 8;
-    genStack.translatesAutoresizingMaskIntoConstraints = NO;
-    self.generalBox.contentView = genStack;
+    ]);
 
     /* Card 2: Navigation Gestures */
-    self.navigationBox = cp_make_card(cp_str(@"section.navigation"));
     self.twoFingerLabel = cp_make_label(cp_str(@"label.two_finger_drag"), 13, NSFontWeightRegular, nil);
     self.twoFingerPopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     self.twoFingerPopup.target = self;
@@ -514,25 +538,19 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
     self.twistPopup.action = @selector(onGestureMappingChanged:);
 
     for (NSTextField *lbl in @[self.twoFingerLabel, self.shiftTwoLabel, self.threeFingerLabel, self.oneFingerLabel, self.pinchLabel, self.twistLabel]) {
-        [lbl.widthAnchor constraintEqualToConstant:165].active = YES;
+        [lbl.widthAnchor constraintEqualToConstant:170].active = YES;
     }
 
-    NSStackView *navStack = [NSStackView stackViewWithViews:@[
+    self.navigationBox = cp_make_card(cp_str(@"section.navigation"), @[
         cp_make_row(self.twoFingerLabel, self.twoFingerPopup),
         cp_make_row(self.shiftTwoLabel, self.shiftTwoPopup),
         cp_make_row(self.threeFingerLabel, self.threeFingerPopup),
         cp_make_row(self.oneFingerLabel, self.oneFingerPopup),
         cp_make_row(self.pinchLabel, self.pinchPopup),
         cp_make_row(self.twistLabel, self.twistPopup)
-    ]];
-    navStack.orientation = NSUserInterfaceLayoutOrientationVertical;
-    navStack.alignment = NSLayoutAttributeLeading;
-    navStack.spacing = 8;
-    navStack.translatesAutoresizingMaskIntoConstraints = NO;
-    self.navigationBox.contentView = navStack;
+    ]);
 
     /* Card 3: Procreate Tap Shortcuts */
-    self.tapsBox = cp_make_card(cp_str(@"section.taps"));
     self.undoTapCheck = [NSButton checkboxWithTitle:cp_str(@"label.two_finger_tap_undo") target:self action:@selector(onControlChanged:)];
     self.redoTapCheck = [NSButton checkboxWithTitle:cp_str(@"label.three_finger_tap_redo") target:self action:@selector(onControlChanged:)];
     self.tapHudCheck = [NSButton checkboxWithTitle:cp_str(@"label.tap_hud") target:self action:@selector(onControlChanged:)];
@@ -540,20 +558,14 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
     self.tapWindowSlider = [NSSlider sliderWithValue:280 minValue:150 maxValue:420 target:self action:@selector(onControlChanged:)];
     self.tapWindowValue = cp_make_label(@"280 ms", 12, NSFontWeightMedium, [NSColor secondaryLabelColor]);
 
-    NSStackView *tapStack = [NSStackView stackViewWithViews:@[
+    self.tapsBox = cp_make_card(cp_str(@"section.taps"), @[
         self.undoTapCheck,
         self.redoTapCheck,
         self.tapHudCheck,
         cp_make_slider_row(self.tapWindowLabel, self.tapWindowSlider, self.tapWindowValue)
-    ]];
-    tapStack.orientation = NSUserInterfaceLayoutOrientationVertical;
-    tapStack.alignment = NSLayoutAttributeLeading;
-    tapStack.spacing = 8;
-    tapStack.translatesAutoresizingMaskIntoConstraints = NO;
-    self.tapsBox.contentView = tapStack;
+    ]);
 
     /* Card 4: Sensitivity & Camera */
-    self.tuningBox = cp_make_card(cp_str(@"section.tuning"));
     self.orbitSensLabel = cp_make_label(cp_str(@"label.orbit_sensitivity"), 13, NSFontWeightRegular, nil);
     self.orbitSensSlider = [NSSlider sliderWithValue:1.0 minValue:0.2 maxValue:3.0 target:self action:@selector(onControlChanged:)];
     self.orbitSensValue = cp_make_label(@"1.0x", 12, NSFontWeightMedium, [NSColor secondaryLabelColor]);
@@ -575,12 +587,14 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
 
     NSStackView *invRow1 = [NSStackView stackViewWithViews:@[self.invertOrbitXCheck, self.invertOrbitYCheck]];
     invRow1.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    invRow1.spacing = 18;
+    invRow1.distribution = NSStackViewDistributionFillEqually;
+    invRow1.spacing = 12;
     NSStackView *invRow2 = [NSStackView stackViewWithViews:@[self.invertPanCheck, self.invertPinchCheck]];
     invRow2.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    invRow2.spacing = 18;
+    invRow2.distribution = NSStackViewDistributionFillEqually;
+    invRow2.spacing = 12;
 
-    NSStackView *tuningStack = [NSStackView stackViewWithViews:@[
+    self.tuningBox = cp_make_card(cp_str(@"section.tuning"), @[
         cp_make_slider_row(self.orbitSensLabel, self.orbitSensSlider, self.orbitSensValue),
         cp_make_slider_row(self.panSensLabel, self.panSensSlider, self.panSensValue),
         cp_make_slider_row(self.zoomSensLabel, self.zoomSensSlider, self.zoomSensValue),
@@ -588,12 +602,7 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
         self.momentumCheck,
         invRow1,
         invRow2
-    ]];
-    tuningStack.orientation = NSUserInterfaceLayoutOrientationVertical;
-    tuningStack.alignment = NSLayoutAttributeLeading;
-    tuningStack.spacing = 8;
-    tuningStack.translatesAutoresizingMaskIntoConstraints = NO;
-    self.tuningBox.contentView = tuningStack;
+    ]);
 
     [mainStack addArrangedSubview:self.generalBox];
     [mainStack addArrangedSubview:self.navigationBox];
@@ -605,7 +614,7 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
         [box.trailingAnchor constraintEqualToAnchor:mainStack.trailingAnchor constant:-16].active = YES;
     }
 
-    NSView *docView = [[NSView alloc] initWithFrame:NSZeroRect];
+    CoatPadFlippedView *docView = [[CoatPadFlippedView alloc] initWithFrame:NSZeroRect];
     docView.translatesAutoresizingMaskIntoConstraints = NO;
     [docView addSubview:mainStack];
     [NSLayoutConstraint activateConstraints:@[
@@ -1400,7 +1409,7 @@ int32_t cp_run_preview_window(
 
         if (g_settings_ctrl && g_settings_ctrl.window) {
             g_settings_ctrl.window.level = NSNormalWindowLevel;
-            [g_settings_ctrl.window setFrame:NSMakeRect(0, 0, 560, 720) display:YES];
+            [g_settings_ctrl.window setFrame:NSMakeRect(0, 0, 580, 860) display:YES];
             [g_settings_ctrl.window center];
             [g_settings_ctrl.window layoutIfNeeded];
         }
