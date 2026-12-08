@@ -79,6 +79,7 @@ static NSMutableDictionary<NSString *, NSString *> *g_strings = nil;
 static CoatPadSettingsController *g_settings_ctrl = nil;
 static CoatPadMenuTarget *g_menu_target = nil;
 static NSMenuItem *g_menubar_item = nil;
+static NSStatusItem *g_status_item = nil;
 
 static void *g_mt_handle = NULL;
 static CFArrayRef g_mt_devices = NULL;
@@ -999,18 +1000,7 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
     }
 }
 
-- (void)rebuildMenu {
-    NSMenu *mainMenu = [NSApp mainMenu];
-    if (!mainMenu) {
-        return;
-    }
-
-    if (!g_menubar_item) {
-        g_menubar_item = [[NSMenuItem alloc] initWithTitle:cp_str(@"menu.root") action:nil keyEquivalent:@""];
-        [mainMenu addItem:g_menubar_item];
-    }
-    g_menubar_item.title = cp_str(@"menu.root");
-
+- (NSMenu *)buildDropdownMenu {
     pthread_mutex_lock(&g_lock);
     BOOL enabled = (g_config.enabled != 0);
     int32_t preset = g_config.preset;
@@ -1041,7 +1031,46 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
     p2.state = (preset == CP_PRESET_BLENDER) ? NSControlStateValueOn : NSControlStateValueOff;
     [sub addItem:p2];
 
-    g_menubar_item.submenu = sub;
+    return sub;
+}
+
+- (void)rebuildMenu {
+    /* 1. macOS system status bar item (always visible top-right while 3DCoat runs) */
+    if (!g_status_item) {
+        g_status_item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
+        if (g_status_item.button) {
+            NSImage *icon = nil;
+            if (@available(macOS 11.0, *)) {
+                icon = [NSImage imageWithSystemSymbolName:@"hand.draw" accessibilityDescription:@"CoatPad"];
+                if (!icon) {
+                    icon = [NSImage imageWithSystemSymbolName:@"cursorarrow.motionlines" accessibilityDescription:@"CoatPad"];
+                }
+            }
+            if (icon) {
+                icon.template = YES;
+                g_status_item.button.image = icon;
+                g_status_item.button.imagePosition = NSImageLeft;
+                g_status_item.button.title = @" CoatPad";
+            } else {
+                g_status_item.button.title = @"CoatPad";
+            }
+            g_status_item.button.toolTip = cp_str(@"app.subtitle");
+        }
+    }
+    if (g_status_item) {
+        g_status_item.menu = [self buildDropdownMenu];
+    }
+
+    /* 2. Also attach to NSApp.mainMenu when available */
+    NSMenu *mainMenu = [NSApp mainMenu];
+    if (mainMenu) {
+        if (!g_menubar_item) {
+            g_menubar_item = [[NSMenuItem alloc] initWithTitle:cp_str(@"menu.root") action:nil keyEquivalent:@""];
+            [mainMenu addItem:g_menubar_item];
+        }
+        g_menubar_item.title = cp_str(@"menu.root");
+        g_menubar_item.submenu = [self buildDropdownMenu];
+    }
 }
 
 @end
@@ -1259,6 +1288,10 @@ void cp_stop(void) {
         if (g_settings_ctrl) {
             [g_settings_ctrl hideWindow];
             g_settings_ctrl = nil;
+        }
+        if (g_status_item) {
+            [[NSStatusBar systemStatusBar] removeStatusItem:g_status_item];
+            g_status_item = nil;
         }
         if (g_menubar_item) {
             NSMenu *mainMenu = [NSApp mainMenu];

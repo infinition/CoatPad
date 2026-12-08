@@ -6,11 +6,12 @@ Install folder:
 
 from __future__ import annotations
 
-import os
 import sys
+import traceback
+from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
-# Support both package import (cExtensions.CoatPad.CoatPad) and direct script execution
 _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR.parent) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR.parent))
@@ -20,19 +21,37 @@ import cPy.cCore
 import cPy.cRender
 import cPy.Legacy
 
-from CoatPad.bridge import NativeBridge
-from CoatPad.camera import (
-    apply_camera_deltas,
-    build_camera_state,
-    estimate_fov_y_deg,
-    v_add,
-    v_len,
-    v_norm,
-    v_scale,
-    v_sub,
-)
-from CoatPad.config import CoatPadConfig
-from CoatPad.i18n import Translator
+try:
+    from .bridge import NativeBridge
+    from .camera import (
+        apply_camera_deltas,
+        build_camera_state,
+        estimate_fov_y_deg,
+        v_add,
+        v_len,
+        v_norm,
+        v_scale,
+        v_sub,
+    )
+    from .config import CoatPadConfig
+    from .i18n import Translator
+except ImportError:
+    from CoatPad.bridge import NativeBridge
+    from CoatPad.camera import (
+        apply_camera_deltas,
+        build_camera_state,
+        estimate_fov_y_deg,
+        v_add,
+        v_len,
+        v_norm,
+        v_scale,
+        v_sub,
+    )
+    from CoatPad.config import CoatPadConfig
+    from CoatPad.i18n import Translator
+
+
+_SINGLETON_KEY = "_coatpad_extension_singleton"
 
 
 def _to_tuple(v) -> tuple[float, float, float]:
@@ -49,12 +68,28 @@ class CoatPadExtension(cPy.cCore.cExtension):
     def __init__(self) -> None:
         cPy.cCore.cExtension.__init__(self)
         self._started = False
+        self._menu_registered = False
         self._last_fov_deg = 50.0
         self._translator = Translator(locales_dir=_THIS_DIR / "locales")
         self._config_path = self._resolve_config_path()
-        self._config = CoatPadConfig.load(self._config_path, default_language=self._detect_initial_language())
+        self._log_path = self._config_path.parent / "CoatPad.log"
+        self._config = CoatPadConfig.load(
+            self._config_path,
+            default_language=self._detect_initial_language(),
+        )
         self._translator.set_language(self._config.language)
         self._bridge = NativeBridge(_THIS_DIR / "bin" / "libCoatPadBridge.dylib")
+        self._start_bridge()
+
+    def _log(self, msg: str) -> None:
+        try:
+            self._log_path.parent.mkdir(parents=True, exist_ok=True)
+            ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            with self._log_path.open("a", encoding="utf-8") as fh:
+                fh.write(f"[{ts}] {msg}\n")
+        except Exception:
+            pass
+        print(msg)
 
     def _detect_initial_language(self) -> str:
         try:
@@ -74,26 +109,44 @@ class CoatPadExtension(cPy.cCore.cExtension):
             pass
         return _THIS_DIR / "CoatPad.json"
 
+    def _register_coat_menu(self) -> None:
+        if self._menu_registered:
+            return
+        try:
+            coat.ui.addTranslation("CoatPad_Settings", self._translator.t("menu.settings"))
+            if not coat.ui.checkIfMenuItemInserted("CoatPad_Settings"):
+                coat.ui.insertInMenu("Scripts", "CoatPad_Settings", str(_THIS_DIR / "open_settings.py"))
+            self._menu_registered = True
+        except Exception:
+            pass
+
     def _start_bridge(self) -> None:
         if self._started:
             return
         if sys.platform != "darwin":
-            print(self._translator.t("log.unsupported_os"))
+            self._log(self._translator.t("log.unsupported_os"))
             return
-        ok = self._bridge.start(self._config, self._translator.catalog_json())
-        if not ok:
-            print(self._translator.t("log.bridge_missing", path=str(self._bridge.dylib_path)))
-            return
-        self._started = True
-        mt = "on" if self._bridge.is_multitouch_available() else "fallback"
-        print(self._translator.t("log.started", mt=mt))
+        try:
+            ok = self._bridge.start(self._config, self._translator.catalog_json())
+            if not ok:
+                self._log(self._translator.t("log.bridge_missing", path=str(self._bridge.dylib_path)))
+                return
+            self._started = True
+            self._register_coat_menu()
+            mt = "on" if self._bridge.is_multitouch_available() else "fallback"
+            self._log(self._translator.t("log.started", mt=mt))
+        except Exception:
+            self._log(traceback.format_exc())
 
     def _stop_bridge(self) -> None:
         if not self._started:
             return
-        self._bridge.stop()
+        try:
+            self._bridge.stop()
+        except Exception:
+            pass
         self._started = False
-        print(self._translator.t("log.stopped"))
+        self._log(self._translator.t("log.stopped"))
 
     # ------------------------------------------------------------------
     # cExtension Lifecycle Hooks
@@ -101,6 +154,10 @@ class CoatPadExtension(cPy.cCore.cExtension):
 
     def onStartup(self) -> None:
         self._start_bridge()
+
+    def afterInit(self) -> None:
+        self._start_bridge()
+        self._register_coat_menu()
 
     def onStart(self) -> None:
         self._start_bridge()
@@ -112,6 +169,7 @@ class CoatPadExtension(cPy.cCore.cExtension):
         self._stop_bridge()
 
     def onExtendMenu(self) -> None:
+        self._register_coat_menu()
         try:
             self.menu_item(self._translator.t("menu.settings"), self.open_settings)
         except Exception:
@@ -268,10 +326,16 @@ class CoatPadExtension(cPy.cCore.cExtension):
         if lang_changed:
             self._translator.set_language(self._config.language)
             self._bridge.set_strings_json(self._translator.catalog_json())
+            try:
+                coat.ui.addTranslation("CoatPad_Settings", self._translator.t("menu.settings"))
+            except Exception:
+                pass
 
     def preprocess(self) -> None:
         if not self._started:
-            return
+            self._start_bridge()
+            if not self._started:
+                return
 
         inside, viewport_h = self._pointer_in_viewport()
         self._bridge.set_pointer_in_viewport(inside)
@@ -299,4 +363,12 @@ class CoatPadExtension(cPy.cCore.cExtension):
             self._trigger_redo(int(ev.redo_count))
 
 
-coatPadExtension = CoatPadExtension()
+def get_extension() -> CoatPadExtension:
+    inst: Optional[CoatPadExtension] = getattr(sys, _SINGLETON_KEY, None)
+    if inst is None:
+        inst = CoatPadExtension()
+        setattr(sys, _SINGLETON_KEY, inst)
+    return inst
+
+
+coatPadExtension = get_extension()
