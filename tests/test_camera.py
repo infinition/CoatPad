@@ -13,6 +13,7 @@ from CoatPad.camera import (
     apply_camera_deltas,
     build_camera_state,
     estimate_fov_y_deg,
+    estimate_fov_y_from_wvp,
     v_dot,
     v_len,
     v_norm,
@@ -101,6 +102,28 @@ class TestCameraMath(unittest.TestCase):
         dy = (ratio * vp_h) / (2.0 * math.tan(math.radians(true_fov) * 0.5))
         recovered = estimate_fov_y_deg(500.0, 500.0 - dy, vp_h, world_offset_ratio=ratio)
         self.assertAlmostEqual(recovered, true_fov, places=4)
+
+    def test_estimate_fov_from_wvp_col_and_row_major(self) -> None:
+        true_fov = 32.0
+        aspect = 16.0 / 10.0
+        near, far = 0.1, 1000.0
+        f = 1.0 / math.tan(math.radians(true_fov) * 0.5)
+        # Standard OpenGL column-vector P * V for camera at (0,0,10) looking at (0,0,0)
+        # View translates z by -10, so clip = P * [x, y, z - 10, 1]^T
+        a = (far + near) / (near - far)
+        b = (2.0 * far * near) / (near - far)
+        col_mat = (
+            f / aspect, 0.0, 0.0, 0.0,
+            0.0, f, 0.0, 0.0,
+            0.0, 0.0, a, b - 10.0 * a,
+            0.0, 0.0, -1.0, 10.0,
+        )
+        # Row-vector transpose
+        row_mat = tuple(col_mat[c * 4 + r] for r in range(4) for c in range(4))
+
+        for mat in (col_mat, row_mat):
+            got = estimate_fov_y_from_wvp(mat, (0.0, 0.0, 10.0), (0.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+            self.assertAlmostEqual(got, true_fov, places=3)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ Install folder:
 from __future__ import annotations
 
 import sys
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +28,7 @@ try:
         apply_camera_deltas,
         build_camera_state,
         estimate_fov_y_deg,
+        estimate_fov_y_from_wvp,
         v_add,
         v_len,
         v_norm,
@@ -41,6 +43,7 @@ except ImportError:
         apply_camera_deltas,
         build_camera_state,
         estimate_fov_y_deg,
+        estimate_fov_y_from_wvp,
         v_add,
         v_len,
         v_norm,
@@ -72,7 +75,8 @@ class CoatPadExtension(cPy.cCore.cExtension):
         self._in_tick = False
         self._logged_first_viewport = False
         self._logged_first_motion = False
-        self._last_fov_deg = 50.0
+        self._last_fov_deg = 35.0
+        self._last_motion_time = 0.0
         self._translator = Translator(locales_dir=_THIS_DIR / "locales")
         self._config_path = self._resolve_config_path()
         self._log_path = self._config_path.parent / "CoatPad.log"
@@ -194,44 +198,66 @@ class CoatPadExtension(cPy.cCore.cExtension):
 
     def _pointer_in_viewport(self) -> tuple[bool, float]:
         viewport_h = 800.0
+        vp_rect = None
         try:
-            wa = cPy.cRender.RenderUtils.work_area()
-            if wa is not None:
-                x = float(getattr(wa, "x", 0.0) or 0.0)
-                y = float(getattr(wa, "y", 0.0) or 0.0)
-                w = float(getattr(wa, "w", 0.0) or 0.0)
-                h = float(getattr(wa, "h", 0.0) or 0.0)
-                if h > 10.0:
-                    viewport_h = h
-                mx = float(cPy.Legacy.GetMouseX())
-                my = float(cPy.Legacy.GetMouseY())
-                inside = True
+            vp = cPy.cRender.RenderUtils.GetViewPort()
+            if vp is not None:
+                x = float(getattr(vp, "x", 0.0) or 0.0)
+                y = float(getattr(vp, "y", 0.0) or 0.0)
+                w = float(getattr(vp, "w", 0.0) or 0.0)
+                h = float(getattr(vp, "h", 0.0) or 0.0)
                 if w > 50.0 and h > 50.0:
-                    if hasattr(wa, "PtIn"):
-                        inside = bool(wa.PtIn(mx, my))
-                    else:
-                        inside = (x <= mx <= x + w) and (y <= my <= y + h)
-                if not self._logged_first_viewport:
-                    self._logged_first_viewport = True
-                    self._log(
-                        f"Viewport check: work_area=({x:.1f},{y:.1f},{w:.1f},{h:.1f}) mouse=({mx:.1f},{my:.1f}) inside={inside}"
-                    )
-                return (inside, viewport_h)
+                    viewport_h = h
+                    vp_rect = (x, y, w, h)
         except Exception:
             pass
 
         try:
-            vp = cPy.cRender.RenderUtils.GetViewPort()
-            if vp is not None:
-                h = float(getattr(vp, "h", 0.0) or 0.0)
-                if h > 10.0:
-                    viewport_h = h
+            mx = float(cPy.Legacy.GetMouseX())
+            my = float(cPy.Legacy.GetMouseY())
+            inside = True
+            if vp_rect is not None:
+                x, y, w, h = vp_rect
+                inside = (x <= mx <= x + w) and (y <= my <= y + h)
+            if not self._logged_first_viewport:
+                self._logged_first_viewport = True
+                self._log(
+                    f"Viewport check: vp={vp_rect} mouse=({mx:.1f},{my:.1f}) inside={inside}"
+                )
+            return (inside, viewport_h)
         except Exception:
             pass
 
         return (True, viewport_h)
 
+    def _read_wvp_matrix(self) -> Optional[tuple[float, ...]]:
+        try:
+            m = cPy.cRender.RenderUtils.GetWorldViewProjTM()
+            if m is None:
+                return None
+            vals = []
+            for r in range(4):
+                for c in range(4):
+                    vals.append(float(m.GetElem(r, c)))
+            return tuple(vals)
+        except Exception:
+            return None
+
     def _estimate_current_fov(self, pos, target, up, viewport_height: float) -> float:
+        now = time.monotonic()
+        # Lock FOV during a continuous gesture so it can never drift via feedback
+        if (now - self._last_motion_time) < 0.35:
+            return self._last_fov_deg
+
+        # 1. Exact resolution-independent recovery from 4x4 WorldViewProj matrix
+        mat16 = self._read_wvp_matrix()
+        if mat16 is not None:
+            fov_wvp = estimate_fov_y_from_wvp(mat16, pos, target, up, fallback_deg=-1.0)
+            if fov_wvp > 0.0:
+                self._last_fov_deg = fov_wvp
+                return fov_wvp
+
+        # 2. Fallback via screen-space projection
         try:
             dist = max(v_len(v_sub(target, pos)), 1e-3)
             ratio = 0.05
@@ -299,11 +325,12 @@ class CoatPadExtension(cPy.cCore.cExtension):
         coat.Camera.setPivot(_to_vec3(updated.pivot))
         if is_ortho and not coat.Camera.isOrtho():
             coat.Camera.setOrtho(True)
+        self._last_motion_time = time.monotonic()
         if not self._logged_first_motion:
             self._logged_first_motion = True
             self._log(
                 f"First camera gesture applied: pan=({ev.pan_dx:.1f},{ev.pan_dy:.1f}) "
-                f"orbit=({ev.orbit_dx:.1f},{ev.orbit_dy:.1f}) zoom={ev.zoom_delta:.3f} fov={updated.fov_y_deg:.1f}"
+                f"orbit=({ev.orbit_dx:.1f},{ev.orbit_dy:.1f}) zoom={ev.zoom_delta:.3f} fov={updated.fov_y_deg:.2f} ortho={is_ortho}"
             )
 
     def _trigger_undo(self, count: int) -> None:

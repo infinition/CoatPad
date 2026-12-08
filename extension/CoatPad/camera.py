@@ -83,7 +83,7 @@ def estimate_fov_y_deg(
     screen_offset_y: float,
     viewport_height: float,
     world_offset_ratio: float = 0.05,
-    fallback_deg: float = 50.0,
+    fallback_deg: float = 35.0,
 ) -> float:
     """Recover vertical FOV in degrees from two projected points in the view plane."""
     dy = abs(screen_offset_y - screen_center_y)
@@ -94,6 +94,69 @@ def estimate_fov_y_deg(
         return fallback_deg
     fov_deg = 2.0 * math.degrees(math.atan(half_tan))
     return max(5.0, min(120.0, fov_deg))
+
+
+def _mul_row_vec(m: tuple[float, ...], p: Vec3) -> tuple[float, float, float, float]:
+    """Multiply row vector [x, y, z, 1] by row-major 4x4 matrix m."""
+    x, y, z = p
+    return (
+        x * m[0] + y * m[4] + z * m[8] + m[12],
+        x * m[1] + y * m[5] + z * m[9] + m[13],
+        x * m[2] + y * m[6] + z * m[10] + m[14],
+        x * m[3] + y * m[7] + z * m[11] + m[15],
+    )
+
+
+def _mul_col_vec(m: tuple[float, ...], p: Vec3) -> tuple[float, float, float, float]:
+    """Multiply row-major 4x4 matrix m by column vector [x, y, z, 1]^T."""
+    x, y, z = p
+    return (
+        m[0] * x + m[1] * y + m[2] * z + m[3],
+        m[4] * x + m[5] * y + m[6] * z + m[7],
+        m[8] * x + m[9] * y + m[10] * z + m[11],
+        m[12] * x + m[13] * y + m[14] * z + m[15],
+    )
+
+
+def estimate_fov_y_from_wvp(
+    matrix_16: tuple[float, ...],
+    position: Vec3,
+    target: Vec3,
+    up: Vec3,
+    fallback_deg: float = 35.0,
+) -> float:
+    """Recover exact vertical FOV in degrees from a 4x4 WorldViewProj matrix.
+
+    Automatically detects row-vector vs column-vector matrix convention and is
+    completely independent of viewport pixel dimensions or Retina scaling.
+    """
+    if len(matrix_16) != 16:
+        return fallback_deg
+
+    dist = v_len(v_sub(target, position))
+    if dist < MIN_CAMERA_DISTANCE:
+        return fallback_deg
+
+    ratio = 0.1
+    p_up = v_add(target, v_scale(v_norm(up, WORLD_UP), ratio * dist))
+
+    for mul in (_mul_row_vec, _mul_col_vec):
+        c0 = mul(matrix_16, target)
+        c1 = mul(matrix_16, p_up)
+        if abs(c0[3]) < 1e-6 or abs(c1[3]) < 1e-6:
+            continue
+        nx0, ny0 = c0[0] / c0[3], c0[1] / c0[3]
+        nx1, ny1 = c1[0] / c1[3], c1[1] / c1[3]
+        # Target must project near screen center (NDC ~ 0, 0)
+        if abs(nx0) < 0.15 and abs(ny0) < 0.15:
+            dny = abs(ny1 - ny0)
+            if dny > 1e-4:
+                half_tan = ratio / dny
+                fov_deg = 2.0 * math.degrees(math.atan(half_tan))
+                if 5.0 <= fov_deg <= 120.0:
+                    return fov_deg
+
+    return fallback_deg
 
 
 def build_camera_state(
