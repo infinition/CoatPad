@@ -69,6 +69,9 @@ class CoatPadExtension(cPy.cCore.cExtension):
         cPy.cCore.cExtension.__init__(self)
         self._started = False
         self._menu_registered = False
+        self._in_tick = False
+        self._logged_first_viewport = False
+        self._logged_first_motion = False
         self._last_fov_deg = 50.0
         self._translator = Translator(locales_dir=_THIS_DIR / "locales")
         self._config_path = self._resolve_config_path()
@@ -132,6 +135,7 @@ class CoatPadExtension(cPy.cCore.cExtension):
                 self._log(self._translator.t("log.bridge_missing", path=str(self._bridge.dylib_path)))
                 return
             self._started = True
+            self._bridge.set_tick_callback(self._tick)
             self._register_coat_menu()
             mt = "on" if self._bridge.is_multitouch_available() else "fallback"
             self._log(self._translator.t("log.started", mt=mt))
@@ -193,18 +197,26 @@ class CoatPadExtension(cPy.cCore.cExtension):
         try:
             wa = cPy.cRender.RenderUtils.work_area()
             if wa is not None:
+                x = float(getattr(wa, "x", 0.0) or 0.0)
+                y = float(getattr(wa, "y", 0.0) or 0.0)
+                w = float(getattr(wa, "w", 0.0) or 0.0)
                 h = float(getattr(wa, "h", 0.0) or 0.0)
                 if h > 10.0:
                     viewport_h = h
                 mx = float(cPy.Legacy.GetMouseX())
                 my = float(cPy.Legacy.GetMouseY())
-                if hasattr(wa, "PtIn"):
-                    return (bool(wa.PtIn(mx, my)), viewport_h)
-                x = float(getattr(wa, "x", 0.0))
-                y = float(getattr(wa, "y", 0.0))
-                w = float(getattr(wa, "w", 0.0))
-                if w > 10.0 and h > 10.0:
-                    return ((x <= mx <= x + w) and (y <= my <= y + h), viewport_h)
+                inside = True
+                if w > 50.0 and h > 50.0:
+                    if hasattr(wa, "PtIn"):
+                        inside = bool(wa.PtIn(mx, my))
+                    else:
+                        inside = (x <= mx <= x + w) and (y <= my <= y + h)
+                if not self._logged_first_viewport:
+                    self._logged_first_viewport = True
+                    self._log(
+                        f"Viewport check: work_area=({x:.1f},{y:.1f},{w:.1f},{h:.1f}) mouse=({mx:.1f},{my:.1f}) inside={inside}"
+                    )
+                return (inside, viewport_h)
         except Exception:
             pass
 
@@ -287,6 +299,12 @@ class CoatPadExtension(cPy.cCore.cExtension):
         coat.Camera.setPivot(_to_vec3(updated.pivot))
         if is_ortho and not coat.Camera.isOrtho():
             coat.Camera.setOrtho(True)
+        if not self._logged_first_motion:
+            self._logged_first_motion = True
+            self._log(
+                f"First camera gesture applied: pan=({ev.pan_dx:.1f},{ev.pan_dy:.1f}) "
+                f"orbit=({ev.orbit_dx:.1f},{ev.orbit_dy:.1f}) zoom={ev.zoom_delta:.3f} fov={updated.fov_y_deg:.1f}"
+            )
 
     def _trigger_undo(self, count: int) -> None:
         for _ in range(min(count, 4)):
@@ -331,36 +349,44 @@ class CoatPadExtension(cPy.cCore.cExtension):
             except Exception:
                 pass
 
+    def _tick(self) -> None:
+        if self._in_tick or not self._started:
+            return
+        self._in_tick = True
+        try:
+            inside, viewport_h = self._pointer_in_viewport()
+            self._bridge.set_pointer_in_viewport(inside)
+
+            ev = self._bridge.drain_events()
+
+            if ev.config_dirty:
+                self._sync_config_from_ui(bool(ev.reset_requested))
+
+            if ev.enabled_toggled != 0 and self._config.tap_hud:
+                key = "hud.enabled" if ev.enabled_toggled > 0 else "hud.disabled"
+                try:
+                    coat.ui.showInfoMessage(self._translator.t(key), 900)
+                except Exception:
+                    pass
+
+            if not self._config.enabled:
+                return
+
+            self._apply_camera(ev, viewport_h)
+
+            if ev.undo_count > 0:
+                self._trigger_undo(int(ev.undo_count))
+            if ev.redo_count > 0:
+                self._trigger_redo(int(ev.redo_count))
+        except Exception:
+            self._log(traceback.format_exc())
+        finally:
+            self._in_tick = False
+
     def preprocess(self) -> None:
         if not self._started:
             self._start_bridge()
-            if not self._started:
-                return
-
-        inside, viewport_h = self._pointer_in_viewport()
-        self._bridge.set_pointer_in_viewport(inside)
-
-        ev = self._bridge.drain_events()
-
-        if ev.config_dirty:
-            self._sync_config_from_ui(bool(ev.reset_requested))
-
-        if ev.enabled_toggled != 0 and self._config.tap_hud:
-            key = "hud.enabled" if ev.enabled_toggled > 0 else "hud.disabled"
-            try:
-                coat.ui.showInfoMessage(self._translator.t(key), 900)
-            except Exception:
-                pass
-
-        if not self._config.enabled:
-            return
-
-        self._apply_camera(ev, viewport_h)
-
-        if ev.undo_count > 0:
-            self._trigger_undo(int(ev.undo_count))
-        if ev.redo_count > 0:
-            self._trigger_redo(int(ev.redo_count))
+        self._tick()
 
 
 def get_extension() -> CoatPadExtension:
@@ -371,4 +397,15 @@ def get_extension() -> CoatPadExtension:
     return inst
 
 
-coatPadExtension = get_extension()
+def _reload_or_start() -> CoatPadExtension:
+    old: Optional[CoatPadExtension] = getattr(sys, _SINGLETON_KEY, None)
+    if old is not None:
+        try:
+            old.onStop()
+        except Exception:
+            pass
+        setattr(sys, _SINGLETON_KEY, None)
+    return get_extension()
+
+
+coatPadExtension = _reload_or_start()

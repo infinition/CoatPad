@@ -70,8 +70,11 @@ typedef struct {
     int32_t enabled_toggled;
 } CPFrameEvents;
 
+typedef void (*CPTickCallback)(void);
+
 int32_t cp_start(const CPBridgeConfig *initial_config, const char *strings_json);
 void    cp_stop(void);
+void    cp_set_tick_callback(CPTickCallback callback);
 void    cp_set_config(const CPBridgeConfig *config);
 void    cp_get_config(CPBridgeConfig *out_config);
 void    cp_set_strings_json(const char *strings_json);

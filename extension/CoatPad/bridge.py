@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import ctypes
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from .config import CoatPadConfig
 from .i18n import Translator
+
+CPTickCallback = ctypes.CFUNCTYPE(None)
 
 
 class CPBridgeConfig(ctypes.Structure):
@@ -120,6 +122,7 @@ class NativeBridge:
             dylib_path = Path(__file__).resolve().parent / "bin" / "libCoatPadBridge.dylib"
         self.dylib_path = Path(dylib_path)
         self._lib: Optional[ctypes.CDLL] = None
+        self._tick_cb_ref = None
 
     def load(self) -> bool:
         if self._lib is not None:
@@ -133,6 +136,9 @@ class NativeBridge:
 
         lib.cp_stop.argtypes = []
         lib.cp_stop.restype = None
+
+        lib.cp_set_tick_callback.argtypes = [CPTickCallback]
+        lib.cp_set_tick_callback.restype = None
 
         lib.cp_set_config.argtypes = [ctypes.POINTER(CPBridgeConfig)]
         lib.cp_set_config.restype = None
@@ -169,7 +175,20 @@ class NativeBridge:
 
     def stop(self) -> None:
         if self._lib is not None:
+            self._lib.cp_set_tick_callback(CPTickCallback(0))
+            self._tick_cb_ref = None
             self._lib.cp_stop()
+
+    def set_tick_callback(self, callback: Optional[Callable[[], None]]) -> None:
+        if self._lib is None:
+            return
+        if callback is None:
+            self._tick_cb_ref = None
+            self._lib.cp_set_tick_callback(CPTickCallback(0))
+        else:
+            cb = CPTickCallback(callback)
+            self._tick_cb_ref = cb
+            self._lib.cp_set_tick_callback(cb)
 
     def set_config(self, cfg: CoatPadConfig) -> None:
         if self._lib is not None:

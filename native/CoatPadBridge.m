@@ -80,6 +80,10 @@ static CoatPadSettingsController *g_settings_ctrl = nil;
 static CoatPadMenuTarget *g_menu_target = nil;
 static NSMenuItem *g_menubar_item = nil;
 static NSStatusItem *g_status_item = nil;
+static CPTickCallback g_tick_cb = NULL;
+static NSTimer *g_tick_timer = nil;
+static BOOL g_in_tick = NO;
+static int32_t g_idle_ticks = 0;
 
 static void *g_mt_handle = NULL;
 static CFArrayRef g_mt_devices = NULL;
@@ -953,6 +957,7 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
 - (void)toggleEnabled:(id)sender;
 - (void)selectProcreate:(id)sender;
 - (void)selectBlender:(id)sender;
+- (void)onTickTimer:(NSTimer *)timer;
 - (void)rebuildMenu;
 @end
 
@@ -997,6 +1002,42 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
     [self rebuildMenu];
     if (g_settings_ctrl) {
         [g_settings_ctrl syncFromConfig];
+    }
+}
+
+- (void)onTickTimer:(NSTimer *)timer {
+    (void)timer;
+    if (g_in_tick || g_tick_cb == NULL || [NSApp modalWindow] != nil) {
+        return;
+    }
+
+    pthread_mutex_lock(&g_lock);
+    BOOL hasWork = g_started && (
+        fabsf(g_orbit_dx) > 1e-5f ||
+        fabsf(g_orbit_dy) > 1e-5f ||
+        fabsf(g_pan_dx) > 1e-5f ||
+        fabsf(g_pan_dy) > 1e-5f ||
+        fabsf(g_zoom_delta) > 1e-5f ||
+        fabsf(g_roll_delta) > 1e-5f ||
+        g_gesture.pending_undo > 0 ||
+        g_gesture.pending_redo > 0 ||
+        g_config_dirty != 0 ||
+        g_enabled_toggled != 0
+    );
+    pthread_mutex_unlock(&g_lock);
+
+    /* Always pump immediately on gestures, plus a light ~10Hz heartbeat for viewport bounds */
+    g_idle_ticks += 1;
+    if (!hasWork && g_idle_ticks < 6) {
+        return;
+    }
+    g_idle_ticks = 0;
+
+    CPTickCallback cb = g_tick_cb;
+    if (cb != NULL) {
+        g_in_tick = YES;
+        cb();
+        g_in_tick = NO;
     }
 }
 
@@ -1284,6 +1325,11 @@ void cp_stop(void) {
     cp_stop_multitouch();
 
     dispatch_block_t teardownUI = ^{
+        g_tick_cb = NULL;
+        if (g_tick_timer) {
+            [g_tick_timer invalidate];
+            g_tick_timer = nil;
+        }
         cp_remove_event_monitor();
         if (g_settings_ctrl) {
             [g_settings_ctrl hideWindow];
@@ -1307,6 +1353,29 @@ void cp_stop(void) {
         teardownUI();
     } else {
         dispatch_sync(dispatch_get_main_queue(), teardownUI);
+    }
+}
+
+void cp_set_tick_callback(CPTickCallback callback) {
+    dispatch_block_t setup = ^{
+        g_tick_cb = callback;
+        if (g_tick_timer) {
+            [g_tick_timer invalidate];
+            g_tick_timer = nil;
+        }
+        if (callback != NULL && g_started && g_menu_target != nil) {
+            g_tick_timer = [NSTimer timerWithTimeInterval:(1.0 / 60.0)
+                                                   target:g_menu_target
+                                                 selector:@selector(onTickTimer:)
+                                                 userInfo:nil
+                                                  repeats:YES];
+            [[NSRunLoop mainRunLoop] addTimer:g_tick_timer forMode:NSRunLoopCommonModes];
+        }
+    };
+    if ([NSThread isMainThread]) {
+        setup();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), setup);
     }
 }
 
