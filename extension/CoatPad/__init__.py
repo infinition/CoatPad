@@ -1,6 +1,6 @@
 """CoatPad macOS trackpad navigation extension for 3DCoat."""
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
 
 try:
     import cPy.cCore  # noqa: F401
