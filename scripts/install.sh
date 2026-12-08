@@ -34,8 +34,7 @@ if [ "${#TARGET_DIRS[@]}" -eq 0 ]; then
 fi
 
 if pgrep -x "3DCoat" >/dev/null 2>&1; then
-    echo "Warning: 3DCoat is currently running." >&2
-    echo "3DCoat overwrites startup.txt when it exits. Quit 3DCoat first, then re-run this script so CoatPad stays registered in startup.txt." >&2
+    echo "Note: 3DCoat is currently running. Restart 3DCoat after installation to load CoatPad." >&2
 fi
 
 for doc_dir in "${TARGET_DIRS[@]}"; do
@@ -51,6 +50,7 @@ for doc_dir in "${TARGET_DIRS[@]}"; do
 
     xattr -cr "$dest" 2>/dev/null || true
 
+    # 1. Register in cExtensions/startup.txt
     touch "$startup_file"
     if ! grep -qx "CoatPad" "$startup_file"; then
         if [ -s "$startup_file" ] && [ "$(tail -c 1 "$startup_file" | wc -l)" -eq 0 ]; then
@@ -59,7 +59,40 @@ for doc_dir in "${TARGET_DIRS[@]}"; do
         printf 'CoatPad\n' >> "$startup_file"
     fi
 
+    # 2. Register reliable auto-start hook in CustomRooms/__init__.py (always imported by 3DCoat on boot)
+    rooms_init="$doc_dir/UserPrefs/Rooms/CustomRooms/__init__.py"
+    if [ -d "$(dirname "$rooms_init")" ]; then
+        touch "$rooms_init"
+        if ! grep -q ">>> CoatPad AutoStart >>>" "$rooms_init"; then
+            cat << 'HOOK' >> "$rooms_init"
+
+# >>> CoatPad AutoStart >>>
+try:
+    import cExtensions.CoatPad  # noqa: F401
+except Exception:
+    pass
+# <<< CoatPad AutoStart <<<
+HOOK
+            rm -f "$(dirname "$rooms_init")/__pycache__/__init__.cpython-"*.pyc 2>/dev/null || true
+        fi
+    fi
+
+    # 3. Register CoatPad Settings entry in 3DCoat's Scripts menu
+    extra_dir="$doc_dir/UserPrefs/Scripts/ExtraMenuItems"
+    mkdir -p "$extra_dir"
+    cat << XML > "$extra_dir/CoatPad_Settings.xml"
+<ClassArray.ExtraMenuItem>
+	<ExtraMenuItem>
+		<MenuPath>Scripts</MenuPath>
+		<MenuItem>CoatPad_Settings</MenuItem>
+		<inRoom></inRoom>
+		<inSection></inSection>
+		<Command>script:${dest}/open_settings.py</Command>
+	</ExtraMenuItem>
+</ClassArray.ExtraMenuItem>
+XML
+
     echo "Installed CoatPad into: $dest"
 done
 
-echo "Done. Restart 3DCoat (or 3DCoatTextura) to activate CoatPad."
+echo "Done. Restart 3DCoat (or 3DCoatTextura) to activate CoatPad automatically."

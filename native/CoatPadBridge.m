@@ -84,6 +84,7 @@ static CPTickCallback g_tick_cb = NULL;
 static NSTimer *g_tick_timer = nil;
 static BOOL g_in_tick = NO;
 static int32_t g_idle_ticks = 0;
+static BOOL g_force_dragging = NO;
 
 static void *g_mt_handle = NULL;
 static CFArrayRef g_mt_devices = NULL;
@@ -142,6 +143,8 @@ static void cp_apply_preset_locked(int32_t preset) {
         g_config.one_finger_modifier = CP_MOD_OPTION;
         g_config.pinch_action = CP_ACTION_ZOOM;
         g_config.twist_action = CP_ACTION_NONE;
+        g_config.force_click_action = CP_ACTION_PAN;
+        g_config.force_click_haptic = 1;
         g_config.two_finger_tap_undo = 1;
         g_config.three_finger_tap_redo = 1;
     } else if (preset == CP_PRESET_BLENDER) {
@@ -151,6 +154,8 @@ static void cp_apply_preset_locked(int32_t preset) {
         g_config.one_finger_modifier = CP_MOD_NONE;
         g_config.pinch_action = CP_ACTION_ZOOM;
         g_config.twist_action = CP_ACTION_NONE;
+        g_config.force_click_action = CP_ACTION_PAN;
+        g_config.force_click_haptic = 1;
         g_config.two_finger_tap_undo = 1;
         g_config.three_finger_tap_redo = 1;
     }
@@ -333,6 +338,9 @@ static NSString *cp_gesture_name(int32_t kind) {
 @property (strong) NSPopUpButton *pinchPopup;
 @property (strong) NSTextField *twistLabel;
 @property (strong) NSPopUpButton *twistPopup;
+@property (strong) NSTextField *forceClickLabel;
+@property (strong) NSPopUpButton *forceClickPopup;
+@property (strong) NSButton *forceHapticCheck;
 
 @property (strong) NSButton *undoTapCheck;
 @property (strong) NSButton *redoTapCheck;
@@ -502,8 +510,8 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
     self.presetPopup.target = self;
     self.presetPopup.action = @selector(onPresetChanged:);
 
-    [self.languageLabel.widthAnchor constraintEqualToConstant:170].active = YES;
-    [self.presetLabel.widthAnchor constraintEqualToConstant:170].active = YES;
+    [self.languageLabel.widthAnchor constraintEqualToConstant:195].active = YES;
+    [self.presetLabel.widthAnchor constraintEqualToConstant:195].active = YES;
 
     self.generalBox = cp_make_card(cp_str(@"section.general"), @[
         self.enabledCheck,
@@ -542,8 +550,15 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
     self.twistPopup.target = self;
     self.twistPopup.action = @selector(onGestureMappingChanged:);
 
-    for (NSTextField *lbl in @[self.twoFingerLabel, self.shiftTwoLabel, self.threeFingerLabel, self.oneFingerLabel, self.pinchLabel, self.twistLabel]) {
-        [lbl.widthAnchor constraintEqualToConstant:170].active = YES;
+    self.forceClickLabel = cp_make_label(cp_str(@"label.force_click"), 13, NSFontWeightRegular, nil);
+    self.forceClickPopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    self.forceClickPopup.target = self;
+    self.forceClickPopup.action = @selector(onGestureMappingChanged:);
+
+    self.forceHapticCheck = [NSButton checkboxWithTitle:cp_str(@"label.force_haptic") target:self action:@selector(onControlChanged:)];
+
+    for (NSTextField *lbl in @[self.twoFingerLabel, self.shiftTwoLabel, self.threeFingerLabel, self.oneFingerLabel, self.pinchLabel, self.twistLabel, self.forceClickLabel]) {
+        [lbl.widthAnchor constraintEqualToConstant:195].active = YES;
     }
 
     self.navigationBox = cp_make_card(cp_str(@"section.navigation"), @[
@@ -552,7 +567,9 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
         cp_make_row(self.threeFingerLabel, self.threeFingerPopup),
         cp_make_row(self.oneFingerLabel, self.oneFingerPopup),
         cp_make_row(self.pinchLabel, self.pinchPopup),
-        cp_make_row(self.twistLabel, self.twistPopup)
+        cp_make_row(self.twistLabel, self.twistPopup),
+        cp_make_row(self.forceClickLabel, self.forceClickPopup),
+        self.forceHapticCheck
     ]);
 
     /* Card 3: Procreate Tap Shortcuts */
@@ -761,6 +778,10 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
     self.twistLabel.stringValue = cp_str(@"label.twist");
     [self populatePopup:self.twistPopup items:twistItems];
 
+    self.forceClickLabel.stringValue = cp_str(@"label.force_click");
+    [self populatePopup:self.forceClickPopup items:shiftTwoItems];
+    self.forceHapticCheck.title = cp_str(@"label.force_haptic");
+
     self.undoTapCheck.title = cp_str(@"label.two_finger_tap_undo");
     self.redoTapCheck.title = cp_str(@"label.three_finger_tap_redo");
     self.tapHudCheck.title = cp_str(@"label.tap_hud");
@@ -797,6 +818,8 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
     [self.oneFingerPopup selectItemWithTag:cfg.one_finger_modifier];
     [self.pinchPopup selectItemWithTag:cfg.pinch_action];
     [self.twistPopup selectItemWithTag:cfg.twist_action];
+    [self.forceClickPopup selectItemWithTag:cfg.force_click_action];
+    self.forceHapticCheck.state = cfg.force_click_haptic ? NSControlStateValueOn : NSControlStateValueOff;
 
     self.undoTapCheck.state = cfg.two_finger_tap_undo ? NSControlStateValueOn : NSControlStateValueOff;
     self.redoTapCheck.state = cfg.three_finger_tap_redo ? NSControlStateValueOn : NSControlStateValueOff;
@@ -846,6 +869,8 @@ static NSStackView *cp_make_slider_row(NSTextField *label, NSSlider *slider, NST
     g_config.one_finger_modifier = (int32_t)self.oneFingerPopup.selectedTag;
     g_config.pinch_action = (int32_t)self.pinchPopup.selectedTag;
     g_config.twist_action = (int32_t)self.twistPopup.selectedTag;
+    g_config.force_click_action = (int32_t)self.forceClickPopup.selectedTag;
+    g_config.force_click_haptic = (self.forceHapticCheck.state == NSControlStateValueOn) ? 1 : 0;
 
     g_config.two_finger_tap_undo = (self.undoTapCheck.state == NSControlStateValueOn) ? 1 : 0;
     g_config.three_finger_tap_redo = (self.redoTapCheck.state == NSControlStateValueOn) ? 1 : 0;
@@ -1129,6 +1154,9 @@ static void cp_install_event_monitor(void) {
                      | NSEventMaskRotate
                      | NSEventMaskScrollWheel
                      | NSEventMaskMouseMoved
+                     | NSEventMaskPressure
+                     | NSEventMaskLeftMouseDragged
+                     | NSEventMaskLeftMouseUp
                      | NSEventMaskLeftMouseDown
                      | NSEventMaskRightMouseDown
                      | NSEventMaskOtherMouseDown;
@@ -1148,10 +1176,18 @@ static void cp_install_event_monitor(void) {
 
         NSEventType type = event.type;
 
+        if (type == NSEventTypeLeftMouseUp) {
+            pthread_mutex_lock(&g_lock);
+            g_force_dragging = NO;
+            pthread_mutex_unlock(&g_lock);
+            return event;
+        }
+
         if (type == NSEventTypeLeftMouseDown ||
             type == NSEventTypeRightMouseDown ||
             type == NSEventTypeOtherMouseDown) {
             pthread_mutex_lock(&g_lock);
+            g_force_dragging = NO;
             cp_gesture_cancel_tap(&g_gesture);
             pthread_mutex_unlock(&g_lock);
             return event;
@@ -1160,9 +1196,64 @@ static void cp_install_event_monitor(void) {
         pthread_mutex_lock(&g_lock);
         BOOL active = g_started && (g_config.enabled != 0) && g_pointer_in_viewport;
         CPBridgeConfig cfg = g_config;
+        BOOL forceDragging = g_force_dragging;
         pthread_mutex_unlock(&g_lock);
 
         if (!active) {
+            if (forceDragging) {
+                pthread_mutex_lock(&g_lock);
+                g_force_dragging = NO;
+                pthread_mutex_unlock(&g_lock);
+            }
+            return event;
+        }
+
+        /* Force Touch virtual haptic deep press (Stage 2) */
+        if (type == NSEventTypePressure) {
+            if (cfg.force_click_action == CP_ACTION_NONE) {
+                return event;
+            }
+            if (event.stage >= 2) {
+                BOOL entered = NO;
+                pthread_mutex_lock(&g_lock);
+                if (!g_force_dragging) {
+                    g_force_dragging = YES;
+                    entered = YES;
+                }
+                cp_gesture_cancel_tap(&g_gesture);
+                pthread_mutex_unlock(&g_lock);
+                if (entered && cfg.force_click_haptic != 0) {
+                    [[NSHapticFeedbackManager defaultPerformer]
+                        performFeedbackPattern:NSHapticFeedbackPatternAlignment
+                               performanceTime:NSHapticFeedbackPerformanceTimeNow];
+                }
+                return nil;
+            } else if (forceDragging) {
+                pthread_mutex_lock(&g_lock);
+                g_force_dragging = NO;
+                pthread_mutex_unlock(&g_lock);
+            }
+            return event;
+        }
+
+        /* While Force Click Stage 2 is active, route left-drag deltas to Force Click action */
+        if (type == NSEventTypeLeftMouseDragged) {
+            if (forceDragging && cfg.force_click_action != CP_ACTION_NONE) {
+                float dx = (float)event.deltaX;
+                float dy = (float)event.deltaY;
+                if (fabsf(dx) > 0.01f || fabsf(dy) > 0.01f) {
+                    pthread_mutex_lock(&g_lock);
+                    if (cfg.force_click_action == CP_ACTION_ZOOM) {
+                        g_zoom_delta += -dy * 0.006f;
+                        g_last_gesture = CP_GESTURE_ZOOM;
+                    } else {
+                        cp_route_2d_delta_locked(cfg.force_click_action, dx, dy);
+                    }
+                    cp_gesture_cancel_tap(&g_gesture);
+                    pthread_mutex_unlock(&g_lock);
+                }
+                return nil;
+            }
             return event;
         }
 
@@ -1511,7 +1602,7 @@ int32_t cp_run_preview_window(
 
         if (g_settings_ctrl && g_settings_ctrl.window) {
             g_settings_ctrl.window.level = NSNormalWindowLevel;
-            [g_settings_ctrl.window setFrame:NSMakeRect(0, 0, 580, 860) display:YES];
+            [g_settings_ctrl.window setFrame:NSMakeRect(0, 0, 600, 920) display:YES];
             [g_settings_ctrl.window center];
             [g_settings_ctrl.window layoutIfNeeded];
         }

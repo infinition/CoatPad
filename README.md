@@ -45,12 +45,13 @@ Switch presets at any time from the macOS menu bar (**CoatPad**) or the settings
 | **1-finger click-drag in empty space** | Orbit (native 3DCoat) | Orbit (native 3DCoat) |
 | **Option (Alt) + 1-finger glide (no click)** | Orbit (rotate) | Disabled (configurable) |
 | **2-finger twist** | Disabled (optional Camera Roll) | Disabled (optional Camera Roll) |
+| **Force Click (haptic deep press)** | Pan while pressing deeper | Pan while pressing deeper |
 | **2-finger tap** | Undo (`UNDO`) + viewport toast | Undo (`UNDO`) + viewport toast |
 | **3-finger tap** | Redo (`REDO`) + viewport toast | Redo (`REDO`) + viewport toast |
 
 ### Features
 
-- **Native macOS gesture capture**: uses AppKit `NSEvent` local monitors (`Magnify`, `Rotate`, precise `ScrollWheel`) for smooth pinch and 2-finger navigation, plus direct macOS multitouch contact tracking for 2-finger Undo tap, 3-finger Redo tap, and 3-finger drag.
+- **Native macOS gesture capture**: uses AppKit `NSEvent` local monitors (`Magnify`, `Rotate`, precise `ScrollWheel`, Force Touch `Pressure` Stage 2) for smooth pinch, 2-finger navigation, and haptic Force Click Pan/Orbit/Zoom switching, plus direct macOS multitouch contact tracking for 2-finger Undo tap, 3-finger Redo tap, and 3-finger drag.
 - **Direct 3DCoat camera control**: drives `coat.Camera` directly using viewport-scaled pan, Turntable (world Y-up) or free Trackball orbit, proportional exponential pinch zoom, and automatic FOV / orthographic mode preservation.
 - **Procreate-style tap detection**: rejects drags, pinches, clicks, long holds, and palm contacts so 2-finger Undo and 3-finger Redo never fire accidentally during sculpting or painting.
 - **Viewport-only scoping**: tracks 3DCoat's `work_area()` bounds so 2-finger scrolling inside UI panels, lists, and dialogs continues to work normally. Standard mouse wheels (`hasPreciseScrollingDeltas == false`) are untouched.
@@ -138,12 +139,13 @@ Vous pouvez changer de profil a tout moment depuis la barre de menus macOS (**Co
 | **Clic-glisser 1 doigt dans le vide** | Orbite (natif 3DCoat) | Orbite (natif 3DCoat) |
 | **Option (Alt) + glisser 1 doigt (sans clic)** | Orbite (rotation) | Desactive (configurable) |
 | **Rotation 2 doigts (twist)** | Desactive (Roulis camera optionnel) | Desactive (Roulis camera optionnel) |
+| **Force Click (clic haptique fort)** | Pan tant qu'on appuie plus fort | Pan tant qu'on appuie plus fort |
 | **Tapoter a 2 doigts** | Annuler (`UNDO`) + notification | Annuler (`UNDO`) + notification |
 | **Tapoter a 3 doigts** | Repeter (`REDO`) + notification | Repeter (`REDO`) + notification |
 
 ### Fonctionnalites
 
-- **Capture native des gestes macOS** : ecoute locale `NSEvent` (`Magnify`, `Rotate`, `ScrollWheel` precis) pour le zoom par pincement et le glisser a 2 doigts, completee par la lecture directe des contacts multitouch pour les tapotements Annuler / Repeter et le glisser a 3 doigts.
+- **Capture native des gestes macOS** : ecoute locale `NSEvent` (`Magnify`, `Rotate`, `ScrollWheel` precis, `Pressure` Force Touch niveau 2) pour le zoom par pincement, le glisser a 2 doigts et la bascule haptique Force Click (Pan / Orbite / Zoom), completee par la lecture directe des contacts multitouch pour les tapotements Annuler / Repeter et le glisser a 3 doigts.
 - **Pilotage direct de la camera 3DCoat** : commande directement `coat.Camera` avec pan a l'echelle de la vue, orbite plateau (horizon droit) ou trackball libre, zoom exponentiel proportionnel et preservation automatique du FOV et du mode orthographique.
 - **Tapotements style Procreate** : filtre les glissements, pincements, clics, appuis longs et contacts de paume afin d'eviter tout declenchement involontaire pendant la sculpture ou la peinture.
 - **Limite a la vue 3D** : verifie la zone de travail `work_area()` de 3DCoat pour que le defilement a 2 doigts reste fonctionnel dans les panneaux, calques et fenetres. Les molettes de souris externes ne sont pas interceptees.

@@ -61,6 +61,8 @@ class TestConfigAndI18n(unittest.TestCase):
             enabled=True,
             language="fr",
             preset=PRESET_BLENDER,
+            force_click_action=ACTION_ORBIT,
+            force_click_haptic=False,
             orbit_sensitivity=1.75,
             pan_sensitivity=0.85,
             zoom_sensitivity=1.25,
@@ -68,10 +70,14 @@ class TestConfigAndI18n(unittest.TestCase):
             invert_orbit_y=True,
         )
         cfg.apply_preset(PRESET_BLENDER)
+        cfg.force_click_action = ACTION_ORBIT
+        cfg.force_click_haptic = False
         st = config_to_struct(cfg)
         back = struct_to_config(st)
         self.assertEqual(back.language, "fr")
         self.assertEqual(back.preset, PRESET_BLENDER)
+        self.assertEqual(back.force_click_action, ACTION_ORBIT)
+        self.assertFalse(back.force_click_haptic)
         self.assertAlmostEqual(back.orbit_sensitivity, 1.75, places=3)
         self.assertAlmostEqual(back.pan_sensitivity, 0.85, places=3)
         self.assertAlmostEqual(back.zoom_sensitivity, 1.25, places=3)

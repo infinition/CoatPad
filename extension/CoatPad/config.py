@@ -35,6 +35,8 @@ class CoatPadConfig:
     one_finger_modifier: int = MOD_OPTION
     pinch_action: int = ACTION_ZOOM
     twist_action: int = ACTION_NONE
+    force_click_action: int = ACTION_PAN
+    force_click_haptic: bool = True
     two_finger_tap_undo: bool = True
     three_finger_tap_redo: bool = True
     tap_hud: bool = True
@@ -58,6 +60,8 @@ class CoatPadConfig:
             self.one_finger_modifier = MOD_OPTION
             self.pinch_action = ACTION_ZOOM
             self.twist_action = ACTION_NONE
+            self.force_click_action = ACTION_PAN
+            self.force_click_haptic = True
             self.two_finger_tap_undo = True
             self.three_finger_tap_redo = True
         elif preset == PRESET_BLENDER:
@@ -67,6 +71,8 @@ class CoatPadConfig:
             self.one_finger_modifier = MOD_NONE
             self.pinch_action = ACTION_ZOOM
             self.twist_action = ACTION_NONE
+            self.force_click_action = ACTION_PAN
+            self.force_click_haptic = True
             self.two_finger_tap_undo = True
             self.three_finger_tap_redo = True
 
@@ -79,6 +85,8 @@ class CoatPadConfig:
         self.one_finger_modifier = _clamp_int(self.one_finger_modifier, 0, 3)
         self.pinch_action = ACTION_ZOOM if int(self.pinch_action) == ACTION_ZOOM else ACTION_NONE
         self.twist_action = ACTION_ROLL if int(self.twist_action) == ACTION_ROLL else ACTION_NONE
+        self.force_click_action = _clamp_int(self.force_click_action, 0, 3)
+        self.force_click_haptic = bool(self.force_click_haptic)
         self.tap_window_ms = _clamp_int(self.tap_window_ms, 150, 420)
         self.orbit_sensitivity = _clamp_float(self.orbit_sensitivity, 0.2, 3.0)
         self.pan_sensitivity = _clamp_float(self.pan_sensitivity, 0.2, 3.0)

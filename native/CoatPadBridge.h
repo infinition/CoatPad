@@ -38,6 +38,8 @@ typedef struct {
     int32_t one_finger_modifier;  /* CPModifier */
     int32_t pinch_action;         /* CPAction (NONE or ZOOM) */
     int32_t twist_action;         /* CPAction (NONE or ROLL) */
+    int32_t force_click_action;   /* CPAction (NONE, PAN, ORBIT, ZOOM) */
+    int32_t force_click_haptic;   /* 1 = haptic tick when entering Stage 2 */
     int32_t two_finger_tap_undo;
     int32_t three_finger_tap_redo;
     int32_t tap_hud;

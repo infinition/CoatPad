@@ -19,6 +19,8 @@
   "label.one_finger_modifier": "1-finger hover orbit",
   "label.pinch": "Pinch (2 fingers)",
   "label.twist": "Twist (2 fingers)",
+  "label.force_click": "Force Click (haptic deep press)",
+  "label.force_haptic": "Haptic feedback on Force Click",
   "label.two_finger_tap_undo": "2-finger tap to Undo",
   "label.three_finger_tap_redo": "3-finger tap to Redo",
   "label.tap_hud": "Show viewport toast on Undo / Redo",

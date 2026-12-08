@@ -328,9 +328,16 @@ class CoatPadExtension(cPy.cCore.cExtension):
         self._last_motion_time = time.monotonic()
         if not self._logged_first_motion:
             self._logged_first_motion = True
+            mat_after = self._read_wvp_matrix()
+            fov_after = (
+                estimate_fov_y_from_wvp(mat_after, updated.position, updated.target, updated.up, fallback_deg=-1.0)
+                if mat_after is not None
+                else -1.0
+            )
             self._log(
                 f"First camera gesture applied: pan=({ev.pan_dx:.1f},{ev.pan_dy:.1f}) "
-                f"orbit=({ev.orbit_dx:.1f},{ev.orbit_dy:.1f}) zoom={ev.zoom_delta:.3f} fov={updated.fov_y_deg:.2f} ortho={is_ortho}"
+                f"orbit=({ev.orbit_dx:.1f},{ev.orbit_dy:.1f}) zoom={ev.zoom_delta:.3f} "
+                f"fov_in={updated.fov_y_deg:.2f} fov_after={fov_after:.2f} ortho={is_ortho}"
             )
 
     def _trigger_undo(self, count: int) -> None:
